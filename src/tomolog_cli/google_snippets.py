@@ -83,8 +83,30 @@ class SlidesSnippets(object):
             create_slide_response.get('objectId')))
         return response
     
-    def create_textbox_with_text(self, presentation_id, page_id, text, magnitude_width, magnitude_height, posx, posy, fontsize, fontcolor):
+    @staticmethod
+    def _text_color(fontcolor):
+        """(rgbColor, extra fields). A number keeps the historical behaviour
+        (red channel; plain text boxes never applied it); an (r, g, b) tuple
+        sets the full colour on every text box."""
+        if isinstance(fontcolor, (tuple, list)):
+            r, g, b = fontcolor
+            return {'red': r, 'green': g, 'blue': b}, ',foregroundColor'
+        return {'red': fontcolor, 'green': 0.0, 'blue': 0.0}, ''
+
+    def set_page_background(self, presentation_id, page_id, rgb):
+        r, g, b = rgb
+        body = {'requests': [{
+            'updatePageProperties': {
+                'objectId': page_id,
+                'pageProperties': {'pageBackgroundFill': {'solidFill': {
+                    'color': {'rgbColor': {'red': r, 'green': g, 'blue': b}}}}},
+                'fields': 'pageBackgroundFill.solidFill.color'}}]}
+        return self.service.presentations().batchUpdate(
+            presentationId=presentation_id, body=body).execute()
+
+    def create_textbox_with_text(self, presentation_id, page_id, text, magnitude_width, magnitude_height, posx, posy, fontsize, fontcolor, bold=False):
         slides_service = self.service
+        rgb_color, extra_fields = self._text_color(fontcolor)
         # [START slides_create_textbox_with_text]
         # Create a new square textbox, using the supplied element ID.
         element_id = str(uuid.uuid4())
@@ -130,15 +152,12 @@ class SlidesSnippets(object):
                         },
                         'foregroundColor': {
                             'opaqueColor': {
-                                'rgbColor': {
-                                    'blue': 0.0,
-                                    'green': 0.0,
-                                    'red': fontcolor
-                                }
+                                'rgbColor': rgb_color
                             }
-                        }                        
+                        },
+                        'bold': bold
                     },
-                    'fields': 'fontSize'
+                    'fields': 'fontSize' + extra_fields + (',bold' if bold else '')
                 }
             }            
         ]
@@ -157,6 +176,7 @@ class SlidesSnippets(object):
 
     def create_textbox_with_bullets(self, presentation_id, page_id, text, magnitude_width, magnitude_height, posx, posy, fontsize, fontcolor):
         slides_service = self.service
+        rgb_color, _ = self._text_color(fontcolor)
         # [START slides_create_textbox_with_text]
         # Create a new square textbox, using the supplied element ID.
         if text=="":
@@ -204,11 +224,7 @@ class SlidesSnippets(object):
                         },
                         'foregroundColor': {
                             'opaqueColor': {
-                                'rgbColor': {
-                                    'blue': 0.0,
-                                    'green': 0.0,
-                                    'red': fontcolor
-                                }
+                                'rgbColor': rgb_color
                             }
                         }
                     },
