@@ -71,8 +71,6 @@ __all__ = ['TomoLog32ID', ]
 FILE_NAME_PROJ1 = 'projection_google1.jpg'
 FILE_NAME_3D = 'render3d.jpg'
 
-# objective/resolution is the sample-plane pixel size; 32-ID stores it in nm.
-UM_PER_UNIT = {'nm': 1e-3, 'um': 1.0, 'µm': 1.0, 'μm': 1.0, 'mm': 1e3}
 
 # Slide layout in points (Google slide: 720 x 405): info + projection on the
 # left, reconstruction grid in the middle, 3D render + recon settings on the
@@ -133,10 +131,14 @@ class TomoLog32ID(TomoLog):
             # --pixel-size/--magnification overrides are in µm
             self.mct_resolution = self.args.pixel_size / self.args.magnification
         else:
-            value, unit = self.meta[self.resolution_key][:2]
-            self.mct_resolution = float(value) * UM_PER_UNIT.get(str(unit or 'nm').strip(), 1e-3)
+            # objective/resolution is the sample-plane pixel size. 32-ID writes the
+            # value in µm even though its units attribute says nm, so ignore the label.
+            self.mct_resolution = float(self.meta[self.resolution_key][0])
         self.microct_resolution = float(self.meta[self.pixel_size_key][0])
         log.info('Sample pixel size: %.4f um' % self.mct_resolution)
+        # Show it on the slide in nm ("Projection pixel size" bullet in the base class)
+        self.meta[self.resolution_key] = [self.mct_resolution * 1000, 'nm'] + \
+            list(self.meta[self.resolution_key][2:])
 
     def publish_descr(self, presentation_id, page_id):
         descr = super().publish_descr(presentation_id, page_id)
@@ -172,20 +174,6 @@ class TomoLog32ID(TomoLog):
                 proj.append(fid['exchange/data2'][:])
                 log.info('Reading microCT projection')
         return proj
-
-    def read_recon(self):
-        recon = super().read_recon()
-        # Zernike phase contrast inverts the image; the phase ring sits at y≈0 when in
-        try:
-            ring_y = float(self.meta[self.phase_ring_setup_y_key][0])
-        except (KeyError, TypeError, ValueError):
-            ring_y = float('nan')
-        if recon and abs(ring_y) < 1e-2:
-            log.info('Phase ring in: inverting reconstruction contrast')
-            recon = [-r for r in recon]
-            if self.recon_volume is not None:
-                self.recon_volume = -self.recon_volume
-        return recon
 
     @staticmethod
     def recon_settings(rec_line):
