@@ -52,6 +52,7 @@ import json
 import shutil
 import traceback
 import uuid
+import mimetypes
 
 from time import sleep
 from tomolog_cli import log
@@ -73,17 +74,24 @@ def upload(args, filename):
     if args.cloud_service == 'imgur':
         cloud_url = 'https://uploadimgur.com/api/upload'
         log.info('Uploading image to %s' % cloud_url)
-        with open(filename, "rb") as f:
-            response = requests.post(
-                cloud_url,
-                files={"image": f}
-            )
         headers = {
             "User-Agent": "curl/7.79.1"
         }
+        # the service rejects parts without an explicit image/* content type
+        content_type = mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+        with open(filename, "rb") as f:
+            response = requests.post(
+                cloud_url,
+                files={"image": (os.path.basename(filename), f, content_type)},
+                headers=headers
+            )
 
         if (response.status_code == 200):
-            url = response.text.replace('{"link":"', '').replace('"}', '')
+            try:
+                url = response.json()['link']
+            except (ValueError, KeyError):
+                log.error('*** Unexpected response from %s: %s' % (cloud_url, response.text[:200]))
+                exit()
             log.info('*** Image url created %s' % url)
         else:
             log.error('*** An error occurred creating the image url. Error %s' % response.status_code)
