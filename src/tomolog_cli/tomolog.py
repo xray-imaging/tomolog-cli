@@ -90,6 +90,9 @@ class TomoLog():
 
         self.file_name_proj0 = FILE_NAME_PROJ  + '.jpg'
         self.file_name_recon = FILE_NAME_RECON + '.jpg'
+        # >0: read_recon also keeps a ~volume_size^3 copy in self.recon_volume (h5 only)
+        self.volume_size = 0
+        self.recon_volume = None
 
         # add here beamline independent keys
         self.full_file_name_key = '/measurement/sample/file/full_name'
@@ -365,6 +368,11 @@ class TomoLog():
                     x = np.empty((h, w), dtype=dtype)
                     y = np.empty((h, w2), dtype=dtype)
                     z = None
+                    # Optional low-resolution copy of the volume for a 3D
+                    # render, gathered in the same pass (no extra reads):
+                    # every s-th slice, s x s mean-pooled in-plane.
+                    s = max(1, int(np.ceil(max(h, w, w2) / self.volume_size))) if self.volume_size else 0
+                    small = []
                     for zs in range(0, h, chunk_z):
                         ze = min(zs + chunk_z, h)
                         block = data[zs:ze, :, :]
@@ -372,8 +380,15 @@ class TomoLog():
                         y[zs:ze] = block[:, idy, :]
                         if zs <= idz < ze:
                             z = block[idz - zs].copy()
+                        if s:
+                            hw, hw2 = (w // s) * s, (w2 // s) * s
+                            for k in range(-zs % s, ze - zs, s):
+                                sl = block[k, :hw, :hw2].astype(np.float32)
+                                small.append(sl.reshape(hw // s, s, hw2 // s, s).mean(axis=(1, 3)))
                     if z is None:
                         z = data[idz]
+                    if small:
+                        self.recon_volume = np.stack(small)
                 recon = [x, y, z]
                 self.binning_rec = binning_rec
             except FileNotFoundError:
@@ -447,8 +462,10 @@ class TomoLog():
         return recon
 
 
-    def plot_projection(self, proj, fname):
-        log.info('Plot microCT projection')
+    def plot_projection(self, proj, fname, resolution=None):
+        """``resolution``: pixel size in µm for the scale bar (defaults to
+        self.mct_resolution)."""
+        log.info('Plot projection')
         # auto-adjust colorbar values according to a histogram
         mmin, mmax = utils.find_min_max(proj)
         proj[proj > mmax] = mmax
@@ -459,7 +476,8 @@ class TomoLog():
         ax = fig.add_subplot()
         im = ax.imshow(proj, cmap='gray')
         # Create scale bar
-        scalebar = ScaleBar(self.mct_resolution, "um", length_fraction=0.25)
+        scalebar = ScaleBar(self.mct_resolution if resolution is None else resolution,
+                            "um", length_fraction=0.25)
         ax.add_artist(scalebar)
         divider = make_axes_locatable(ax)
         cax = divider.append_axes("right", size="5%", pad=0.1)
@@ -521,11 +539,14 @@ class TomoLog():
         self.google_slide.create_image(
             presentation_id, page_id, proj_url, 150, 150, 10, 157)
 
+    def recon_title(self):
+        return f'Reconstruction                                   Zoom {self.args.zoom}'
+
     def publish_recon(self, presentation_id, page_id, recon):
         if len(recon) == 3:
             # publish reconstructions
             self.google_slide.create_textbox_with_text(
-                presentation_id, page_id, f'Reconstruction                                   Zoom {self.args.zoom}', 430, 14, 270, 2, 10, 0)
+                presentation_id, page_id, self.recon_title(), 430, 14, 270, 2, 10, 0)
             self.plot_recon(recon, self.file_name_recon)
             recon_url = cloud.upload(self.args, self.file_name_recon)
             log.info('Publish reconstruction')
